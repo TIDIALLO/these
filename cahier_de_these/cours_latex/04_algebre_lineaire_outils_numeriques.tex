@@ -1,0 +1,283 @@
+\documentclass[11pt]{article}
+
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setmainlanguage{french}
+\setmainfont{Latin Modern Roman}
+
+\usepackage[margin=2.8cm]{geometry}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+\usepackage{tcolorbox}
+\tcbuselibrary{breakable}
+
+\titleformat{\section}{\Large\bfseries}{\thesection}{0.7em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.6em}{}
+
+\newtcolorbox{exo}[1]{breakable, colback=white, colframe=black!60, boxrule=0.5pt,
+  arc=1pt, title=Exercice~#1, fonttitle=\bfseries, coltitle=black}
+\newtcolorbox{sol}{breakable, colback=black!3, colframe=black!30, boxrule=0.3pt,
+  arc=1pt, title=Solution, fonttitle=\bfseries\itshape, coltitle=black!50!black}
+\newtcolorbox{cle}[1][À retenir]{breakable, colback=blue!4, colframe=blue!40!black,
+  boxrule=0.5pt, arc=1pt, title=#1, fonttitle=\bfseries, coltitle=blue!40!black}
+
+\setlength{\parskip}{0.5em}
+\setlength{\parindent}{0pt}
+
+\title{Cours 4 : algèbre linéaire et outils numériques pour l'extraction\\[0.3em]
+\large Ce qu'il faut savoir en vrai pour reconstruire le Résultat A depuis zéro}
+\author{Tidiane Diallo}
+\date{}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+\section{Pourquoi ce cours}
+
+Le Résultat A (récupération de la couche de sortie, section correspondante du
+cahier) ressemble à un cours de réseaux de neurones, mais une fois qu'on
+enlève l'habillage, le cœur du problème est purement algébrique : reconstruire
+une matrice à partir d'équations linéaires, en acceptant que certaines parties
+de cette matrice soient mathématiquement invisibles. Les chiffres comme
+« rang 26/26 », « noyau de dimension 10 », « résidu $10^{-13}$ » ou
+« 55 itérations » ne se comprennent vraiment qu'avec quatre outils : le rang
+d'une matrice, son noyau, les moindres carrés, et la précision des nombres
+flottants. Ce cours donne ces quatre outils, avec des exemples numériques
+simples, puis les reconnecte explicitement aux chiffres du Résultat A.
+
+\begin{cle}
+Rien ici n'est spécifique aux réseaux de neurones. Ce sont des outils
+d'algèbre linéaire et de calcul numérique standard, que le Résultat A utilise
+sans jamais le dire explicitement.
+\end{cle}
+
+\section{Systèmes linéaires : rappel de notation}
+
+Un système linéaire s'écrit $Ax = b$, où $A$ est une matrice $m \times n$
+(ici $m$ équations, $n$ inconnues), $x \in \mathbb{R}^n$ le vecteur
+d'inconnues, $b \in \mathbb{R}^m$ les résultats connus. Dans le Résultat A,
+chaque point de transition trouvé par l'attaque donne \emph{une ligne} de
+cette matrice $A$, et $b = 0$ partout (le système est homogène : chaque
+équation dit « cette combinaison des inconnues vaut zéro »). C'est pour ça
+que le document parle de « système » et de « ligne du système » : c'est
+exactement ce $A$, construit une ligne à la fois.
+
+\begin{exo}{1}
+Deux équations, deux inconnues : $x_1 + x_2 = 3$ et $x_1 - x_2 = 1$. Écris
+cela sous la forme $Ax = b$, puis résous.
+\end{exo}
+\begin{sol}
+$A = \begin{pmatrix} 1 & 1 \\ 1 & -1 \end{pmatrix}$, $b = \begin{pmatrix} 3 \\
+1 \end{pmatrix}$. En additionnant les deux équations : $2x_1 = 4$, donc
+$x_1 = 2$, puis $x_2 = 1$.
+\end{sol}
+
+\section{Le rang d'une matrice}
+
+\textbf{Définition intuitive.} Le rang d'une matrice, c'est le nombre de
+lignes (ou de colonnes) réellement indépendantes, c'est-à-dire le nombre
+d'équations qui apportent une information nouvelle. Si une ligne est une
+combinaison des autres, elle n'augmente pas le rang, même si elle est
+présente dans le système.
+
+\begin{exo}{2}
+Quel est le rang de $A = \begin{pmatrix} 1 & 2 \\ 2 & 4 \end{pmatrix}$ ?
+\end{exo}
+\begin{sol}
+La deuxième ligne est exactement deux fois la première : $(2,4) = 2
+\times (1,2)$. Il n'y a qu'une seule direction d'information. Le rang est
+$1$, pas $2$, même si la matrice a deux lignes.
+\end{sol}
+
+\begin{cle}
+Dans le Résultat A, « le rang atteint 26 » ne veut pas dire « il y a 26
+équations ». Il y en a $156$. Ça veut dire que parmi ces $156$ équations,
+seulement $26$ directions indépendantes d'information sont présentes : les
+$130$ autres équations sont des combinaisons (approximatives, à la précision
+des points de transition près) des $26$ premières. C'est voulu : on collecte
+volontairement plus de points que le strict nécessaire ($6 \times 26 =
+156$), en marge de sécurité.
+\end{cle}
+
+\section{Le noyau d'une matrice}
+
+\textbf{Définition.} Le noyau (ou espace nul) de $A$ est l'ensemble des
+vecteurs $v$ tels que $Av = 0$. Si $v$ est dans le noyau, alors $x$ et
+$x + v$ sont solutions exactement des mêmes équations : le système ne peut
+jamais les distinguer, quel que soit le nombre d'équations ajoutées, tant
+qu'elles viennent du même $A$.
+
+\begin{exo}{3}
+Reprends $A = \begin{pmatrix} 1 & 2 \\ 2 & 4 \end{pmatrix}$ de l'exercice 2.
+Trouve un vecteur non nul du noyau.
+\end{exo}
+\begin{sol}
+On cherche $v = (v_1, v_2)$ tel que $v_1 + 2v_2 = 0$. Par exemple $v = (2,
+-1)$ : $A v = (2 - 2,\ 4 - 4) = (0,0)$. Le noyau est la droite engendrée par
+$(2,-1)$, dimension $1$. On vérifie le lien avec le rang : rang + dimension
+du noyau $= 1 + 1 = 2 = n$ (le nombre de colonnes). C'est toujours vrai,
+c'est le théorème du rang.
+\end{sol}
+
+\begin{cle}[Le lien direct avec le Résultat A]
+Dans le Résultat A, le noyau du système a pour dimension $36 - 26 = 10$.
+Chaque vecteur de ce noyau correspond à une transformation de la couche de
+sortie qui ne change \textbf{rien} à l'argmax observable : décaler les 8
+colonnes de $A$ et le biais (9 directions), ou multiplier $(A,b)$ tout
+entier par une constante (1 direction de plus). Vérifier que ces 10
+générateurs précis sont bien dans le noyau mesuré (section « Étape 6 » du
+Résultat A, colonne $\|\text{système} \cdot v\|$, toutes proches de zéro)
+n'est pas un détail de contrôle qualité : c'est la preuve que le système
+capture exactement la bonne notion d'ambiguïté, ni plus ni moins.
+\end{cle}
+
+\section{Classes d'équivalence et symétries}
+
+Quand un ensemble de transformations (ici : translation des colonnes de $A$
+et du biais, mise à l'échelle positive) laisse un résultat observable
+inchangé, on dit que ce résultat n'est défini qu'à une \emph{classe
+d'équivalence} près. Deux couches de sortie $(A, b)$ et $(A', b')$ sont dans
+la même classe si on passe de l'une à l'autre par une de ces
+transformations. L'attaquant ne peut, par construction, jamais distinguer
+deux éléments de la même classe : il n'a aucune information qui les
+sépare.
+
+\begin{exo}{4}
+Pourquoi le rang maximal théorique vaut-il exactement $36 - 10 = 26$, et pas
+« 36 moins un peu » ou « 36 moins beaucoup » ?
+\end{exo}
+\begin{sol}
+Parce que le groupe de symétries a \emph{exactement} 10 degrés de liberté :
+9 translations indépendantes (une par colonne de $A$ plus le biais) et 1
+mise à l'échelle. Ce n'est pas une estimation, c'est un compte exact de
+directions indépendantes qui ne changent jamais l'argmax. Le rang maximal
+atteignable est donc le nombre total d'inconnues moins ce compte exact, ni
+plus ni moins.
+\end{sol}
+
+\section{Moindres carrés, et le piège de \texttt{lstsq}}
+
+Quand le système a plus d'équations que nécessaire, ou quand il est bruité,
+on ne résout pas $Ax = b$ exactement : on cherche le $x$ qui minimise
+$\|Ax - b\|^2$ (la somme des carrés des écarts). C'est ce que fait la
+fonction \texttt{numpy.linalg.lstsq}, et dans le Résultat A, $b = 0$
+toujours, donc on cherche le $x$ qui rend $\|Ax\|$ le plus petit possible
+parmi les solutions compatibles avec les contraintes fixées.
+
+\begin{cle}[Le piège, à bien comprendre]
+\texttt{lstsq} renvoie \textbf{toujours} une solution, même si le système
+n'a pas le rang attendu. Dans ce cas, elle renvoie la solution de norme
+minimale parmi toutes les solutions possibles, sans jamais signaler qu'il en
+existe plusieurs. Si on ne vérifie pas le rang \textbf{avant} de résoudre
+(section 6 du Résultat A), on peut obtenir un résultat qui a l'air correct
+(le code tourne, un nombre sort) mais qui n'est pas du tout la bonne
+réponse. C'est pour ça que l'« Étape 6 : vérifier le rang et le noyau » est
+une étape obligatoire du protocole, pas une case à cocher optionnelle.
+\end{cle}
+
+\begin{exo}{5}
+Le système $x_1 + x_2 = 2$ et $2x_1 + 2x_2 = 4$ (la deuxième équation est
+deux fois la première) a une infinité de solutions, par exemple $(2,0)$,
+$(0,2)$, $(1,1)$. Laquelle renvoie \texttt{lstsq}, et pourquoi ?
+\end{exo}
+\begin{sol}
+$(1,1)$, car c'est celle de plus petite norme ($\sqrt{1^2+1^2} = \sqrt 2$,
+contre $2$ pour $(2,0)$ ou $(0,2)$). \texttt{lstsq} ne sait pas que ce choix
+est arbitraire du point de vue du problème réel : il choisit juste le
+vecteur le plus court parmi les solutions possibles.
+\end{sol}
+
+\section{Nombres flottants et précision machine}
+
+Un nombre flottant double précision (le standard utilisé par
+\texttt{numpy}) stocke environ 15 à 17 chiffres décimaux significatifs. Au
+delà, deux nombres distincts deviennent indiscernables pour l'ordinateur. La
+quantité $2^{-52} \approx 2{,}2 \times 10^{-16}$, appelée epsilon machine,
+est le plus petit écart relatif que le format peut représenter autour de
+$1$.
+
+\begin{cle}
+C'est ce mur, pas une limite du code, qui explique pourquoi la dichotomie du
+Résultat A s'arrête de progresser vers $k = 55$ itérations
+($\|hi - lo\| \approx 3{,}5 \times 10^{-16}$) : aucune itération
+supplémentaire ne peut rapprocher $hi$ et $lo$ davantage, ils sont déjà les
+deux flottants consécutifs les plus proches possibles à cet endroit de la
+droite numérique.
+\end{cle}
+
+\section{La dichotomie (bisection)}
+
+\textbf{Principe.} Pour trouver un point de transition entre deux classes
+le long d'un segment $[x_a, x_b]$, on regarde le milieu : s'il a la même
+classe que $x_a$, la frontière est dans la seconde moitié, sinon dans la
+première. On recommence sur la moitié qui contient la frontière. Chaque
+itération divise la largeur de l'intervalle d'incertitude par exactement 2.
+
+\begin{exo}{6}
+L'intervalle initial a une largeur de $12$. Combien d'itérations faut-il,
+au minimum, pour que la largeur descende sous $10^{-3}$ ?
+\end{exo}
+\begin{sol}
+Après $k$ itérations, la largeur vaut $12 / 2^k$. On veut $12/2^k < 10^{-3}$,
+soit $2^k > 12\,000$, soit $k > \log_2(12\,000) \approx 13{,}55$. Il faut
+donc $k = 14$ itérations. C'est une convergence \emph{exponentielle} : pour
+gagner un facteur 1000 en précision, il suffit d'environ 10 itérations de
+plus ($2^{10} \approx 1000$), pas 1000 itérations de plus.
+\end{sol}
+
+\begin{cle}
+C'est cette convergence exponentielle qui explique pourquoi la dichotomie du
+Résultat A, partie d'un intervalle de largeur $12{,}3$, atteint
+$10^{-16}$ en seulement $55$ itérations environ, pas en des millions.
+\end{cle}
+
+\section{Tout relier : recalculer les chiffres du Résultat A}
+
+\begin{exo}{7 (synthèse)}
+Le Résultat A utilise un réseau $24$-$20$-$16$-$8$-$4$ (donc $d_r = 8$
+neurones dans la dernière couche cachée, $4$ classes en sortie).
+\begin{enumerate}
+  \item Combien d'inconnues compte la couche de sortie ?
+  \item Combien de degrés de liberté sont invisibles (translation + échelle) ?
+  \item Quel est le rang maximal théorique ?
+  \item Si on résout avec $6$ fois ce rang en points de transition, combien
+    de lignes aura le système ?
+\end{enumerate}
+\end{exo}
+\begin{sol}
+\begin{enumerate}
+  \item $4 \times (8+1) = 36$ (4 classes, chacune avec 8 poids + 1 biais).
+  \item $9$ (translation : une par colonne de $A$ plus le biais) $+\ 1$
+    (échelle) $= 10$.
+  \item $36 - 10 = 26$.
+  \item $6 \times 26 = 156$.
+\end{enumerate}
+Ce sont exactement les quatre chiffres de la section « Protocole » et
+« Étape 5 » du Résultat A. Rien ici n'a été mesuré expérimentalement : tout
+se déduit de l'architecture seule, avant même de lancer une seule requête.
+L'exécution ne fait que confirmer que ces chiffres prédits à l'avance sont
+bien atteints.
+\end{sol}
+
+\section{Pour aller plus loin}
+
+\begin{itemize}
+  \item Cours 1 : fondamentaux et repères de la thèse.
+  \item Cours 2 : réseaux de neurones et rétropropagation.
+  \item Cours 3 : ReLU, softmax, extraction hard-label.
+  \item Fiche de maîtrise du Résultat A (le fil narratif, sans les
+    chiffres), pour la version orale.
+\end{itemize}
+
+Avec ce cours, les quatre chiffres clés du Résultat A, le rang ($26$), le
+noyau ($10$), le résidu ($10^{-13}$) et le nombre d'itérations de dichotomie
+($55$), cessent d'être des nombres à retenir : ce sont des conséquences
+calculables de l'architecture et de la précision machine, que tu peux
+redériver toi-même sur un coin de table.
+
+\end{document}
