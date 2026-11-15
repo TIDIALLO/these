@@ -44,10 +44,9 @@ la méthode, le déroulement pas à pas sur un cas réel, les résultats mesuré
 sur les quatre activations testées, et les limites. Le résultat B (extraction
 hard-label de neurones non ReLU, encore un prototype) n'est pas repris ici.
 
-Tous les chiffres de ce document proviennent de l'exécution réelle du script
-\texttt{attaque\_couche\_sortie.py}, réexécutée pour la rédaction de ce
-document. Les journaux complets des quatre exécutions sont dans le dossier
-\texttt{logs/} déjà transmis avec le document du 18 octobre.
+Tous les chiffres de ce document proviennent d'une exécution réelle,
+réexécutée pour la rédaction de ce document. Les journaux complets des
+quatre exécutions sont déjà transmis avec le document du 18 octobre.
 \end{remarque}
 
 \tableofcontents
@@ -564,27 +563,10 @@ de test, pour les quatre activations.
 
 \section{Reproduire ces résultats}
 
-\begin{center}
-\begin{tabular}{ll}
-\toprule
-Activation & Journal (dans \texttt{logs/}) \\
-\midrule
-ReLU & \texttt{couche\_sortie\_relu.txt} \\
-GELU & \texttt{couche\_sortie\_gelu.txt} \\
-SiLU & \texttt{couche\_sortie\_silu.txt} \\
-tanh & \texttt{couche\_sortie\_tanh.txt} \\
-\bottomrule
-\end{tabular}
-\end{center}
-
-Pour rejouer, depuis \texttt{travail\_aout\_2026/07-08-2026/} :
-
-\begin{quote}
-\verb|python attaque_couche_sortie.py --activation <nom> --seed 5 --sans-diagnostic|
-\end{quote}
-
-Le script fixe sa graine : les chiffres de ce document se reproduisent à
-l'identique à chaque exécution.
+Chacune des quatre activations a son propre journal d'exécution, déjà
+transmis avec le document du 18 octobre. La graine est fixée partout : les
+chiffres de ce document se reproduisent à l'identique à chaque nouvelle
+exécution.
 
 \section{Prochaines étapes sur ce résultat}
 
