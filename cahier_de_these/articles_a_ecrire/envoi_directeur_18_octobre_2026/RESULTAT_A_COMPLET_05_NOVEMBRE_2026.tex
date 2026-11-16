@@ -36,19 +36,6 @@ indépendamment de l'activation des couches cachées}
 \begin{document}
 \maketitle
 
-\begin{remarque}[Ce que couvre ce document]
-Le document envoyé le 18 octobre résumait deux résultats, A et B, sur une
-page chacun. Pr.~Ciss a demandé le détail complet du résultat A. C'est ce que
-ce document fournit : le problème, les trois hypothèses sur lesquelles repose
-la méthode, le déroulement pas à pas sur un cas réel, les résultats mesurés
-sur les quatre activations testées, et les limites. Le résultat B (extraction
-hard-label de neurones non ReLU, encore un prototype) n'est pas repris ici.
-
-Tous les chiffres de ce document proviennent d'une exécution réelle,
-réexécutée pour la rédaction de ce document. Les journaux complets des
-quatre exécutions sont déjà transmis avec le document du 18 octobre.
-\end{remarque}
-
 \tableofcontents
 
 \section{Le problème}
@@ -536,12 +523,9 @@ activations. C'est la confirmation directe de ce qu'annonçaient les trois
 hypothèses : aucune ne porte sur l'activation cachée, et le comportement
 mesuré ne varie pas avec elle.
 
-Pour ReLU, GELU et SiLU, le facteur d'échelle global $c$ ressort négatif :
-la méthode reconstruit alors le réseau à l'envers, d'où un accord de
-$0/5000$ avant correction. Ce n'est pas un échec, c'est la signature
-attendue d'une inversion de convention (figure~\ref{fig:signe}), et une
-seule requête supplémentaire suffit à la détecter et à la corriger. Pour
-tanh, $c$ ressort positif d'emblée, donc aucune correction n'est
+Pour GELU et SiLU, comme pour ReLU à l'étape~8, le facteur d'échelle global
+$c$ ressort négatif : même signature, même correction en une requête. Pour
+tanh seulement, $c$ ressort positif d'emblée, donc aucune correction n'est
 nécessaire. Après correction, l'accord est parfait sur deux distributions
 de test, pour les quatre activations.
 
