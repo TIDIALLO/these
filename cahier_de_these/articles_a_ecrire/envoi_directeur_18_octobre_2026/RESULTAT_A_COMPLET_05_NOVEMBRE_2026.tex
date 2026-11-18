@@ -10,7 +10,17 @@
 \usepackage{array}
 \usepackage{amsmath}
 \usepackage{amssymb}
+\usepackage{amsthm}
 \usepackage{enumitem}
+
+\theoremstyle{plain}
+\newtheorem{theoreme}{Théorème}
+\newtheorem{lemme}{Lemme}
+\newtheorem{proposition}{Proposition}
+\newtheorem{corollaire}{Corollaire}
+\theoremstyle{definition}
+\newtheorem{definition}{Définition}
+\newtheorem{rmq}{Remarque}
 \usepackage{titlesec}
 \usepackage[hidelinks]{hyperref}
 \usepackage{tcolorbox}
@@ -31,7 +41,7 @@
 \large Récupération de la couche de sortie d'un réseau profond, en hard-label,
 indépendamment de l'activation des couches cachées}
 \author{Tidiane Diallo}
-\date{5 novembre 2026}
+\date{17 novembre 2026 (version avec les résultats théoriques en premier)}
 
 \begin{document}
 \maketitle
@@ -54,8 +64,9 @@ finale, qui est la même quelle que soit l'activation cachée ?
 
 La réponse mesurée dans ce document est non : la méthode fonctionne à
 l'identique sur ReLU, GELU, SiLU et tanh, avec les mêmes garanties
-numériques. Le reste du document explique pourquoi, puis le prouve par
-l'exécution.
+numériques. Le document le démontre d'abord (section~\ref{sec:theorie},
+résultats théoriques), puis l'illustre et le vérifie par l'exécution
+(sections~\ref{sec:pasapas} et~\ref{sec:resultats}).
 
 \section{Les trois hypothèses}
 
@@ -70,12 +81,15 @@ $j$) :
 
 \begin{itemize}
   \item[\textbf{(H1)}] $A_i \cdot y + b_i = A_j \cdot y + b_j$ : au point de
-    transition exact, les deux classes sont à égalité.
+    transition exact, les deux classes sont à égalité. (Le
+    lemme~\ref{lem:transition} montre que ce n'est pas une hypothèse
+    supplémentaire : cela découle de la continuité du réseau.)
   \item[\textbf{(H2)}] $y = f_{1..r}(x)$ est calculable, c'est-à-dire que les
     couches cachées sont déjà connues. C'est une hypothèse forte et
     assumée : ce résultat n'est pas une attaque de bout en bout, c'est le
-    dernier maillon d'une chaîne dont EUROCRYPT 2025 fournit les maillons
-    précédents.
+    dernier maillon d'une chaîne. Pour un réseau ReLU, EUROCRYPT 2025 fournit
+    les maillons précédents ; pour GELU, SiLU et tanh, ces maillons restent
+    à construire.
   \item[\textbf{(H3)}] L'oracle ne renvoie que $\arg\max_k(A_k \cdot y +
     b_k)$. Cette décision ne change pas si l'on ajoute une même constante à
     tous les scores, ni si on les multiplie tous par une même constante
@@ -153,6 +167,553 @@ pas de le deviner mais de le vérifier explicitement sur la méthode de
 l'article de départ, et de traiter au passage l'ambiguïté de signe en sortie
 multi-classes, que cet article ne discute que pour la sortie binaire.
 
+% ======================================================================
+\section{Résultats théoriques}
+\label{sec:theorie}
+
+Cette section énonce et démontre les résultats. Les sections suivantes
+les illustrent sur une exécution réelle ; le
+tableau~\ref{tab:synthese}, à la fin de cette section, met chaque
+prédiction théorique en face de la valeur mesurée.
+
+Les résultats s'enchaînent ainsi :
+\begin{enumerate}[nosep]
+  \item un point trouvé par dichotomie est bien un point d'égalité entre
+    deux classes (lemme~\ref{lem:transition}) ;
+  \item chaque point donne une équation linéaire, qui ne voit ni les
+    translations ni le signe (lemmes~\ref{lem:invariance}
+    et~\ref{lem:ligne}) ;
+  \item ces équations déterminent la couche de sortie exactement à
+    $d+2$ paramètres près, et le rang vaut $K(d+1)-(d+2)$
+    (théorème~\ref{thm:rang}) ;
+  \item ces $d+2$ paramètres sont invisibles pour \emph{toute} attaque
+    hard-label : la méthode est optimale (corollaire~\ref{cor:identif}) ;
+  \item une normalisation donne une solution unique
+    (proposition~\ref{prop:normalisation}), dont le signe se corrige en une
+    requête (proposition~\ref{prop:signe}) ;
+  \item l'activation n'intervient nulle part dans ces équations ; elle
+    n'agit que sur la zone où l'on peut placer des points
+    (proposition~\ref{prop:activation}) ;
+  \item le coût en requêtes se calcule à l'avance
+    (proposition~\ref{prop:cout}).
+\end{enumerate}
+
+\subsection{Cadre et notations}
+
+On note $d = d_r$ la largeur de la dernière couche cachée et $K = d_{r+1}$ le
+nombre de classes (ici $d = 8$, $K = 4$).
+
+\begin{itemize}
+  \item Pour chaque classe $k \in \{0, \dots, K-1\}$, on regroupe la ligne
+    $A_k$ et le biais $b_k$ dans un seul vecteur
+    $\theta_k = (A_k, b_k) \in \mathbb{R}^{d+1}$. Le vecteur de toutes les
+    inconnues est $\theta = (\theta_0, \dots, \theta_{K-1}) \in
+    \mathbb{R}^{K(d+1)}$ (les $36$ cases de la figure~\ref{fig:kernel}).
+  \item Pour $y \in \mathbb{R}^d$, on note $\tilde y = (y, 1) \in
+    \mathbb{R}^{d+1}$. Le score de la classe $k$ s'écrit alors simplement
+    $s_k(y) = A_k \cdot y + b_k = \theta_k \cdot \tilde y$.
+  \item L'oracle renvoie $O(x) = \arg\max_k s_k(f(x))$, où $f = f_{1..r}$
+    est la partie cachée du réseau.
+  \item $D \subset \mathbb{R}^d$ est la zone explorée : l'ensemble des $y =
+    f(x)$ obtenus quand $x$ parcourt la zone de tirage des entrées. On
+    raisonne sur l'intérieur de $D$, supposé non vide.
+  \item Pour deux classes $i \ne j$, on pose $n_{ij} = \theta_i - \theta_j$.
+    Alors $s_i(y) - s_j(y) = n_{ij} \cdot \tilde y$, et l'ensemble
+    $H_{ij} = \{ y : s_i(y) = s_j(y) \}$ est un hyperplan de
+    $\mathbb{R}^d$.
+  \item Pour $w \in \mathbb{R}^{d+1}$, $\mathbf{1}_K \otimes w = (w, w,
+    \dots, w)$ désigne le vecteur de $\mathbb{R}^{K(d+1)}$ obtenu en
+    recopiant $w$ dans chacun des $K$ blocs.
+  \item On suppose les $\theta_k$ deux à deux distincts (deux classes ne
+    sont jamais des copies l'une de l'autre).
+\end{itemize}
+
+\begin{definition}[Région, facette, adjacence]
+\label{def:adjacence}
+La \emph{région} de la classe $k$ est $R_k = \{ y \in D : s_k(y) > s_l(y)
+\text{ pour tout } l \ne k \}$. La \emph{facette} entre $i$ et $j$ est
+\[
+F_{ij} = \{ y \in D : s_i(y) = s_j(y) > s_l(y) \text{ pour tout } l \notin
+\{i, j\} \}.
+\]
+Les classes $i$ et $j$ sont \emph{adjacentes dans $D$} si $F_{ij}$ contient
+$d$ points affinement indépendants, c'est-à-dire si $F_{ij}$ est un vrai
+morceau de mur de dimension $d-1$, et pas seulement un coin.
+\end{definition}
+
+\textbf{En clair.} Deux classes sont adjacentes si leurs régions se touchent
+le long d'un mur, et pas seulement en un point où trois classes se
+rencontrent.
+
+\begin{definition}[Équivalence fonctionnelle sur $D$]
+\label{def:equiv}
+Deux paramètres $\theta$ et $\theta'$ sont \emph{fonctionnellement
+équivalents sur $D$} si $\arg\max_k \theta'_k \cdot \tilde y = \arg\max_k
+\theta_k \cdot \tilde y$ pour tout $y \in D$ où les deux maxima sont
+uniques.
+\end{definition}
+
+\begin{definition}[Transformations invisibles]
+\label{def:groupe}
+Pour $c > 0$ et $w \in \mathbb{R}^{d+1}$, on pose $T_{c,w}(\theta) = c\,\theta
++ \mathbf{1}_K \otimes w$, c'est-à-dire $\theta_k \mapsto c\,\theta_k + w$
+pour chaque classe. Ces transformations dépendent de $d + 2$ nombres : $c$
+(un nombre) et $w$ ($d+1$ nombres).
+\end{definition}
+
+Les résultats utilisent, en plus de (H2) et (H3), les conditions suivantes.
+
+\begin{itemize}
+  \item[\textbf{(C)}] \emph{Continuité.} $f$ est continue. C'est le cas pour
+    ReLU, GELU, SiLU, tanh et toutes les activations usuelles.
+  \item[\textbf{(A)}] \emph{Adjacence.} $K = 2$, ou bien $K \ge 3$ et toutes
+    les paires de classes sont adjacentes dans $D$.
+  \item[\textbf{(P)}] \emph{Points en nombre suffisant.} Pour chaque paire
+    $(i,j)$, les points de transition collectés sur $F_{ij}$ contiennent $d$
+    points affinement indépendants.
+\end{itemize}
+
+% ----------------------------------------------------------------------
+\subsection{Les points de transition}
+
+\begin{lemme}[La dichotomie converge vers une égalité]
+\label{lem:transition}
+Sous (C), soient $x_a$, $x_b$ deux entrées de classes différentes. On
+applique la dichotomie sur le segment $[x_a, x_b]$ en gardant toujours dans
+$lo$ un point de la classe $i = O(x_a)$ et dans $hi$ un point d'une autre
+classe. Alors $lo$ et $hi$ convergent vers un même point $p$, et il existe
+une classe $j \ne i$ telle que
+\[
+s_i(f(p)) = s_j(f(p)) = \max_k s_k(f(p)).
+\]
+De plus, si l'on s'arrête quand $\|hi - lo\| \le \delta$, l'écart
+$|s_i - s_j|$ au point milieu est au plus de l'ordre de $L\,\delta$, où $L$
+est la pente maximale de $x \mapsto s_i(f(x)) - s_j(f(x))$ sur le segment.
+\end{lemme}
+
+\begin{proof}[Démonstration]
+À chaque itération, la longueur de l'intervalle est divisée par deux, donc
+$lo$ et $hi$ convergent vers un même point $p$. Il n'y a que $K$ classes
+possibles pour $hi$, donc une classe $j \ne i$ apparaît une infinité de
+fois ; on considère la sous-suite correspondante. En chaque $lo$, la classe
+$i$ gagne : $s_i \ge s_k$ pour tout $k$. En chaque $hi$ de la sous-suite,
+la classe $j$ gagne : $s_j \ge s_k$ pour tout $k$. Les fonctions $x \mapsto
+s_k(f(x))$ sont continues, car $f$ l'est (C) et la dernière couche est
+affine. En passant à la limite, on obtient $s_i(f(p)) \ge s_k(f(p))$ et
+$s_j(f(p)) \ge s_k(f(p))$ pour tout $k$, donc $s_i(f(p)) = s_j(f(p)) =
+\max_k s_k(f(p))$.
+
+Pour la version approchée, posons $g(x) = s_i(f(x)) - s_j(f(x))$. On a
+$g(lo) \ge 0$ et $g(hi) \le 0$. Comme $g$ varie au plus de $L$ par unité de
+longueur, sa valeur en tout point de $[lo, hi]$ est au plus $L\,\delta$ en
+valeur absolue.
+\end{proof}
+
+\textbf{En clair.} L'hypothèse (H1) n'est pas une hypothèse supplémentaire :
+elle est automatique dès que le réseau est continu. C'est vrai pour les
+quatre activations testées. La classe $j$ est celle qu'on identifie à
+l'étape~3 avec les deux sondes ; si elles ne renvoient pas deux classes
+distinctes, le point est un coin et il est rejeté.
+
+% ----------------------------------------------------------------------
+\subsection{Ce que l'oracle ne peut pas voir}
+
+\begin{lemme}[Invariances]
+\label{lem:invariance}
+Pour tout $c > 0$ et tout $w \in \mathbb{R}^{d+1}$, $T_{c,w}(\theta)$ et
+$\theta$ donnent le même argmax en tout point $y$.
+\end{lemme}
+
+\begin{proof}[Démonstration]
+Avec $\theta' = T_{c,w}(\theta)$, le score de la classe $k$ devient
+\[
+s'_k(y) = (c\,\theta_k + w) \cdot \tilde y = c\, s_k(y) + w \cdot \tilde y .
+\]
+Le terme $w \cdot \tilde y$ dépend de $y$, mais il est \emph{le même pour
+toutes les classes}. Ajouter une même quantité à tous les scores ne change
+pas lequel est le plus grand. Multiplier tous les scores par $c > 0$ non
+plus. Donc $\arg\max_k s'_k(y) = \arg\max_k s_k(y)$.
+\end{proof}
+
+\textbf{En clair : pourquoi 9 translations et pas une seule.} La
+« constante » ajoutée à tous les scores n'a pas besoin d'être la même pour
+tous les $y$ : il suffit qu'elle soit la même pour toutes les classes. La
+quantité $w \cdot \tilde y = w_1 y_1 + \dots + w_d y_d + w_{d+1}$ convient,
+et elle dépend de $d + 1 = 9$ nombres libres. Concrètement, ajouter $w_m$
+au coefficient $m$ de \emph{chaque} classe revient à ajouter la même valeur
+à toute la colonne $m$ de $A$ : c'est la « translation de la colonne $m$ »
+de l'étape~6. Le nombre $w_{d+1}$ décale tous les biais. Avec l'échelle $c$,
+on obtient $d + 2 = 10$ degrés de liberté invisibles.
+
+\begin{lemme}[Une ligne par point]
+\label{lem:ligne}
+Soit $p$ un point de transition entre $i$ et $j$, et $y = f(p)$. Notons
+$r(p) \in \mathbb{R}^{K(d+1)}$ le vecteur dont le bloc $i$ vaut $\tilde y$,
+le bloc $j$ vaut $-\tilde y$, et les autres blocs sont nuls. Alors
+$r(p) \cdot \theta = 0$, et plus généralement
+\[
+r(p) \cdot \big( c\,\theta + \mathbf{1}_K \otimes w \big) = 0
+\quad \text{pour tout } c \in \mathbb{R} \text{ et tout } w \in
+\mathbb{R}^{d+1}.
+\]
+\end{lemme}
+
+\begin{proof}[Démonstration]
+$r(p) \cdot \theta = \theta_i \cdot \tilde y - \theta_j \cdot \tilde y =
+s_i(y) - s_j(y) = 0$ par le lemme~\ref{lem:transition}. Pour l'autre
+vecteur, $r(p) \cdot (c\,\theta + \mathbf{1}_K \otimes w) = c\,(s_i(y) -
+s_j(y)) + (w - w) \cdot \tilde y = 0$.
+\end{proof}
+
+\textbf{En clair.} Les équations sont satisfaites pour \emph{tout} $c$,
+y compris $c < 0$ et $c = 0$. Une égalité « score $i$ = score $j$ » reste
+vraie si l'on change le signe des deux scores. Les équations ne peuvent donc
+pas voir le signe de $c$ : c'est l'origine exacte de l'ambiguïté de signe
+traitée à la proposition~\ref{prop:signe}.
+
+On empile toutes les lignes $r(p)$ dans une matrice $M$, avec une ligne par
+point de transition et $K(d+1)$ colonnes. Retrouver la couche de sortie,
+c'est trouver les $\varphi$ tels que $M\varphi = 0$, c'est-à-dire le noyau
+de $M$.
+
+% ----------------------------------------------------------------------
+\subsection{Rang du système et noyau}
+
+\begin{lemme}[Deux murs voisins ne sont pas parallèles]
+\label{lem:noncolin}
+Soient $K \ge 3$ et $i, j, k$ trois classes distinctes, avec $F_{ij}$ non
+vide. Alors $n_{jk}$ n'est pas un multiple de $n_{ij}$.
+\end{lemme}
+
+\begin{proof}[Démonstration]
+Supposons $n_{jk} = \alpha\, n_{ij}$ pour un réel $\alpha$. Prenons $y \in
+F_{ij}$. Par définition, $s_i(y) = s_j(y)$, donc $n_{ij} \cdot \tilde y =
+0$, donc $n_{jk} \cdot \tilde y = \alpha \cdot 0 = 0$, c'est-à-dire $s_j(y)
+= s_k(y)$. Mais la définition de $F_{ij}$ impose $s_j(y) > s_k(y)$.
+Contradiction.
+\end{proof}
+
+\begin{theoreme}[Noyau et rang]
+\label{thm:rang}
+Sous (A) et (P), le noyau de $M$ est exactement
+\[
+\ker M = V := \{ c\,\theta + \mathbf{1}_K \otimes w \ : \ c \in \mathbb{R},\
+w \in \mathbb{R}^{d+1} \},
+\]
+qui est de dimension $d + 2$. Par conséquent
+\[
+\operatorname{rang} M = K(d+1) - (d+2).
+\]
+\end{theoreme}
+
+\begin{proof}[Démonstration]
+\emph{(a) $V$ est contenu dans le noyau.} C'est le
+lemme~\ref{lem:ligne}, appliqué à chaque ligne de $M$.
+
+\emph{(b) $V$ est de dimension $d+2$.} L'application $(c, w) \mapsto
+c\,\theta + \mathbf{1}_K \otimes w$ est linéaire, de $\mathbb{R}^{d+2}$ dans
+$\mathbb{R}^{K(d+1)}$ ; il suffit de montrer qu'elle est injective.
+Supposons $c\,\theta + \mathbf{1}_K \otimes w = 0$. Si $c \ne 0$, alors
+$\theta_k = -w/c$ pour toutes les classes, ce qui contredit le fait que les
+$\theta_k$ sont distincts. Donc $c = 0$, puis $w = 0$.
+
+\emph{(c) Le noyau est contenu dans $V$.} Soit $\varphi$ tel que $M\varphi =
+0$, et soit une paire adjacente $(i, j)$.
+
+\begin{itemize}
+  \item Par (P), on dispose de $d$ points affinement indépendants $y^{(1)},
+    \dots, y^{(d)}$ sur $F_{ij}$. Leurs relevés $\tilde y^{(1)}, \dots,
+    \tilde y^{(d)}$ sont alors linéairement indépendants : ils engendrent un
+    sous-espace $S_{ij}$ de dimension $d$ dans $\mathbb{R}^{d+1}$.
+  \item Sur $F_{ij}$, on a $n_{ij} \cdot \tilde y = 0$, donc $S_{ij}$ est
+    contenu dans l'orthogonal $n_{ij}^{\perp}$. Comme $n_{ij} \ne 0$, cet
+    orthogonal est aussi de dimension $d$, donc $S_{ij} = n_{ij}^{\perp}$.
+  \item Les lignes de $M$ correspondant à ces points disent que
+    $(\varphi_i - \varphi_j) \cdot \tilde y^{(m)} = 0$ pour tout $m$, donc
+    $\varphi_i - \varphi_j$ est orthogonal à $S_{ij} = n_{ij}^{\perp}$. Il
+    est donc colinéaire à $n_{ij}$ : il existe un réel $\mu_{ij}$ tel que
+    \[
+    \varphi_i - \varphi_j = \mu_{ij}\, n_{ij} = \mu_{ij}\,(\theta_i -
+    \theta_j).
+    \]
+\end{itemize}
+
+\emph{Cas $K = 2$.} Il n'y a qu'une paire : $\varphi_1 - \varphi_0 =
+\mu\,(\theta_1 - \theta_0)$. En posant $w = \varphi_0 - \mu\,\theta_0$, on
+obtient $\varphi = \mu\,\theta + \mathbf{1}_K \otimes w \in V$.
+
+\emph{Cas $K \ge 3$.} Toutes les paires sont adjacentes (A). Pour trois
+classes $i, j, k$, les différences s'additionnent : $n_{ij} + n_{jk} + n_{ki}
+= 0$, et de même $(\varphi_i - \varphi_j) + (\varphi_j - \varphi_k) +
+(\varphi_k - \varphi_i) = 0$, c'est-à-dire $\mu_{ij} n_{ij} + \mu_{jk}
+n_{jk} + \mu_{ki} n_{ki} = 0$. En remplaçant $n_{ki}$ par $-n_{ij} -
+n_{jk}$ :
+\[
+(\mu_{ij} - \mu_{ki})\, n_{ij} + (\mu_{jk} - \mu_{ki})\, n_{jk} = 0.
+\]
+Par le lemme~\ref{lem:noncolin}, $n_{ij}$ et $n_{jk}$ ne sont pas
+colinéaires, donc les deux coefficients sont nuls : $\mu_{ij} = \mu_{jk} =
+\mu_{ki}$. Deux paires quelconques partagent toujours un triangle (ou sont
+reliées par deux triangles), donc tous les $\mu_{ij}$ sont égaux à un même
+$\mu$. Alors $\varphi_k - \varphi_0 = \mu\,(\theta_k - \theta_0)$ pour tout
+$k$, et comme dans le cas $K = 2$, $\varphi = \mu\,\theta + \mathbf{1}_K
+\otimes (\varphi_0 - \mu\,\theta_0) \in V$.
+
+\emph{(d) Rang.} Par le théorème du rang, $\operatorname{rang} M = K(d+1) -
+\dim \ker M = K(d+1) - (d+2)$.
+\end{proof}
+
+\textbf{Dans l'exemple.} $K = 4$, $d = 8$ : $\operatorname{rang} M = 36 - 10
+= 26$. Dans le script miniature ($K = 3$, $d = 2$) : $9 - 4 = 5$.
+
+\begin{rmq}[Quand le rang est plus petit]
+\label{rmq:arbre}
+La condition (A) n'est pas une formalité. Si deux classes ne se touchent
+jamais dans la zone explorée, la contrainte de triangle disparaît. Dans le
+cas extrême où les paires adjacentes forment un arbre (par exemple des
+classes « en file », $0$ touche $1$, $1$ touche $2$, mais $0$ ne touche pas
+$2$), chaque paire garde son propre $\mu_{ij}$ : $\varphi$ est déterminé par
+$\varphi_0$ ($d+1$ nombres) et les $K-1$ coefficients $\mu_{ij}$, d'où
+\[
+\dim \ker M = (d+1) + (K-1), \qquad \operatorname{rang} M = K(d+1) - (d+1) -
+(K-1).
+\]
+Vérifié numériquement : avec $K = 3$, $d = 2$ et des entrées tirées dans
+$[-3, 3]^2$, seules les paires $(0,1)$ et $(0,2)$ apparaissent, et le rang
+vaut $4$ au lieu de $5$ ; trois classes alignées en dimension $1$ donnent un
+rang de $2$ au lieu de $3$. C'est pourquoi l'étape~5 vérifie que les $6$
+paires apparaissent. Le cas d'un graphe d'adjacence quelconque reste à
+écrire proprement.
+\end{rmq}
+
+% ----------------------------------------------------------------------
+\subsection{Ce que l'on retrouve, et pourquoi on ne peut pas faire mieux}
+
+\begin{proposition}[Le signe et l'argmin]
+\label{prop:signe}
+Soit $\varphi = c\,\theta + \mathbf{1}_K \otimes w$ avec $c \ne 0$.
+\begin{enumerate}[label=(\alph*)]
+  \item Si $c > 0$, $\varphi$ et $\theta$ donnent le même argmax en tout
+    point.
+  \item Si $c < 0$, $\varphi$ prédit en tout point la classe de \emph{plus
+    petit} score de $\theta$ : $\arg\max_k \varphi_k \cdot \tilde y =
+    \arg\min_k s_k(y)$.
+  \item Dans le cas (b), en tout point $y$ où le plus grand et le plus petit
+    score de $\theta$ sont uniques, la prédiction de $\varphi$ est fausse.
+    L'accord est donc exactement de $0\,\%$, et non de $1/K$ comme pour un
+    tirage au hasard.
+  \item Une seule requête en un point $y_0$ générique suffit à savoir dans
+    quel cas on est : si la prédiction de $\varphi$ coïncide avec l'oracle,
+    $c > 0$ ; sinon $c < 0$, et $-\varphi$ correspond à $-c > 0$.
+\end{enumerate}
+\end{proposition}
+
+\begin{proof}[Démonstration]
+Comme au lemme~\ref{lem:invariance}, $\varphi_k \cdot \tilde y = c\,s_k(y) +
+w \cdot \tilde y$, avec un terme $w \cdot \tilde y$ commun à toutes les
+classes. Si $c > 0$, l'ordre des scores est conservé, d'où (a). Si $c < 0$,
+l'ordre est entièrement renversé : le plus grand devient le plus petit et
+réciproquement, d'où (b). Pour (c) : si le maximum et le minimum de $s(y)$
+sont uniques et que $K \ge 2$, ce sont deux classes différentes, donc
+$\arg\min \ne \arg\max$ et la prédiction est fausse. L'ensemble des $y$ où
+il y a égalité est contenu dans une union finie d'hyperplans, donc de mesure
+nulle : un point tiré au hasard le touche avec probabilité nulle. Le
+point~(d) découle directement de (a) et (c).
+\end{proof}
+
+\textbf{En clair.} Le $0/5000$ mesuré avant correction n'est pas un hasard :
+c'est exactement ce que prédit le point~(c). Ce résultat démontre la
+correction de signe en sortie multi-classes, qui n'était jusqu'ici qu'une
+observation. Pour $K = 2$, l'argmin est simplement « l'autre classe », et on
+retrouve le cas binaire de l'article de départ.
+
+\begin{corollaire}[Identifiabilité exacte et optimalité]
+\label{cor:identif}
+Sous (A), (C) et avec $D$ ouvert : $\theta'$ est fonctionnellement
+équivalent à $\theta$ sur $D$ si et seulement si $\theta' = T_{c,w}(\theta)$
+pour un $c > 0$ et un $w \in \mathbb{R}^{d+1}$.
+\end{corollaire}
+
+\begin{proof}[Démonstration]
+\emph{Sens « si ».} C'est le lemme~\ref{lem:invariance}.
+
+\emph{Sens « seulement si ».} Soit $y$ un point de la facette $F_{ij}$ de
+$\theta$. Comme $A_i \ne A_j$ (sinon $s_i - s_j$ serait constant et $F_{ij}$
+serait vide), on peut déplacer légèrement $y$ dans la direction de $A_i -
+A_j$ ou dans la direction opposée. On obtient ainsi des points de $R_i$ et
+des points de $R_j$ aussi proches de $y$ qu'on veut, les autres classes
+restant strictement en dessous. En ces points, $\theta'$ prédit la même
+classe que $\theta$, donc par continuité $\theta'_i \cdot \tilde y =
+\theta'_j \cdot \tilde y$. Toutes les lignes de $M$ construites à partir des
+facettes de $\theta$ sont donc satisfaites par $\theta'$, et par le
+théorème~\ref{thm:rang}, $\theta' = c\,\theta + \mathbf{1}_K \otimes w$.
+Enfin, $c = 0$ est impossible (tous les scores seraient égaux, il n'y aurait
+pas d'argmax unique) et $c < 0$ est impossible
+(proposition~\ref{prop:signe}, prédictions toutes fausses). Donc $c > 0$.
+\end{proof}
+
+\textbf{En clair.} Ce corollaire a deux conséquences.
+\begin{itemize}
+  \item \emph{Limite fondamentale.} Les $d + 2 = 10$ paramètres $(c, w)$ ne
+    changent aucune réponse de l'oracle. Aucune attaque hard-label, quel
+    que soit son nombre de requêtes, ne peut les retrouver. Ce n'est pas
+    une faiblesse de la méthode.
+  \item \emph{Optimalité.} La méthode retrouve tout le reste. On ne peut pas
+    faire mieux en hard-label.
+\end{itemize}
+
+\begin{proposition}[Normalisation : une solution unique]
+\label{prop:normalisation}
+Notons $a = A_{1,1} - A_{0,1}$ (premier coefficient de la classe~1 moins
+celui de la classe~0, dans la vraie couche de sortie), et supposons $a \ne
+0$. Sous (A) et (P), il existe un unique $\varphi \in \ker M$ tel que
+\[
+\varphi_0 = 0 \quad (\text{bloc de la classe } 0 \text{, soit } d+1
+\text{ valeurs}) \qquad \text{et} \qquad \varphi_{1,1} = 1,
+\]
+et il vaut
+\[
+\varphi = c\,(\theta - \mathbf{1}_K \otimes \theta_0) \quad \text{avec} \quad
+c = \frac{1}{a}.
+\]
+De plus, le système réduit aux $K(d+1) - (d+2)$ inconnues restantes est de
+rang plein : les moindres carrés ont une solution unique.
+\end{proposition}
+
+\begin{proof}[Démonstration]
+Par le théorème~\ref{thm:rang}, $\varphi = c\,\theta + \mathbf{1}_K \otimes
+w$. La condition $\varphi_0 = 0$ donne $c\,\theta_0 + w = 0$, donc $w =
+-c\,\theta_0$ et $\varphi = c\,(\theta - \mathbf{1}_K \otimes \theta_0)$. La
+condition $\varphi_{1,1} = 1$ donne $c\,(A_{1,1} - A_{0,1}) = c\,a = 1$, donc
+$c = 1/a$. Pour l'unicité dans le système réduit : si $\psi \in \ker M$
+vérifie $\psi_0 = 0$ et $\psi_{1,1} = 0$, le même calcul donne $c\,a = 0$,
+donc $c = 0$ puis $\psi = 0$. Le système réduit n'a donc que la solution
+nulle quand le second membre est nul, c'est-à-dire qu'il est de rang plein.
+\end{proof}
+
+\textbf{En clair.} On ne retrouve pas $A$ et $b$ eux-mêmes, mais un
+représentant précis de leur classe : la vraie couche, décalée pour que la
+classe~0 soit à zéro, puis divisée par $a$. Le facteur $c = 1/a$ a le signe
+de $a$, qui est une propriété du réseau cible : il ne dépend ni de
+l'activation ni du hasard de l'attaque. \emph{Dans l'exemple (ReLU)} : $a =
+-0{,}0752 - 0{,}4161 = -0{,}491228$, donc $c = -2{,}0357$, négatif, et la
+proposition~\ref{prop:signe} prédit $0\,\%$ d'accord avant correction.
+Si par malchance $a = 0$, il suffit de fixer à $1$ un autre coefficient
+non nul.
+
+% ----------------------------------------------------------------------
+\subsection{Rôle exact de l'activation}
+
+\begin{proposition}[Indépendance vis-à-vis de l'activation]
+\label{prop:activation}
+Sous (H2), les lignes de $M$, le théorème~\ref{thm:rang}, le
+corollaire~\ref{cor:identif} et les propositions~\ref{prop:signe}
+et~\ref{prop:normalisation} ne font intervenir que les $y = f(p)$ et la
+règle de décision argmax. L'activation des couches cachées n'intervient qu'à
+deux endroits :
+\begin{enumerate}[label=(\roman*)]
+  \item la continuité de $f$, nécessaire au lemme~\ref{lem:transition} ;
+  \item la forme de la zone $D = f(X)$, dans laquelle les conditions (A) et
+    (P) doivent être réalisées.
+\end{enumerate}
+\end{proposition}
+
+\begin{proof}[Démonstration]
+Il suffit de relire les énoncés et les démonstrations précédents :
+l'activation n'y apparaît jamais, sauf à travers la continuité de $f$
+(lemme~\ref{lem:transition}) et à travers l'ensemble des points disponibles
+(hypothèses (A) et (P)).
+\end{proof}
+
+\textbf{En clair.} C'est le sens précis de « indépendant de l'activation » :
+les équations sont les mêmes, mais l'activation décide \emph{où} l'on peut
+placer des points.
+\begin{itemize}
+  \item Avec ReLU, $D$ est dans l'orthant positif, et une partie des points
+    a des coordonnées nulles (neurones éteints, comme les trois zéros de
+    l'étape~4).
+  \item Avec tanh, $D$ est dans le cube $(-1, 1)^d$.
+  \item Avec GELU et SiLU, les coordonnées sont minorées par environ
+    $-0{,}17$ et $-0{,}28$.
+\end{itemize}
+Si une paire de classes ne se rencontre pas à l'intérieur de $D$, (A)
+échoue et le rang baisse (remarque~\ref{rmq:arbre}). De même, si la
+dernière couche cachée est plus large que la précédente ($d_r > d_{r-1}$),
+$D$ est de dimension au plus $d_{r-1} < d$. Il ne peut alors pas contenir
+$d$ points affinement indépendants sur chaque facette, et (P) échoue.
+Pour l'architecture $24$-$20$-$16$-$8$-$4$, on passe de $16$ à $8$ : la
+condition est respectée.
+
+% ----------------------------------------------------------------------
+\subsection{Coût en requêtes}
+
+\begin{proposition}[Coût]
+\label{prop:cout}
+\begin{enumerate}[label=(\alph*)]
+  \item Après $k$ itérations de dichotomie sur un segment de longueur $L$,
+    la largeur de l'intervalle vaut $L\,2^{-k}$. En flottant double, elle ne
+    peut pas descendre sous un plancher $\delta_{\min}$ fixé par l'epsilon
+    machine ($2^{-52} \approx 2{,}2 \times 10^{-16}$). Au-delà de $k^\ast
+    \approx \log_2(L / \delta_{\min})$ itérations, les requêtes
+    supplémentaires sont inutiles.
+  \item Chaque point de transition ajoute au plus $1$ au rang, donc il faut
+    au moins $N_{\min} = K(d+1) - (d+2)$ points, répartis de façon à
+    réaliser (A) et (P).
+  \item Le nombre total de requêtes est de l'ordre de $N \times (k + 2)$
+    (dichotomie, plus les deux sondes de l'étape~3), plus le coût des
+    tirages, plus $1$ requête pour le signe. La résolution du système ne
+    coûte aucune requête.
+\end{enumerate}
+\end{proposition}
+
+\begin{proof}[Démonstration]
+(a) Chaque itération divise la largeur par deux. (b) Le rang d'une matrice
+est au plus son nombre de lignes. (c) Il suffit de compter les appels à
+l'oracle dans chaque étape.
+\end{proof}
+
+\textbf{Dans l'exemple.} $L = 12{,}31$ et $\delta_{\min} \approx 3{,}5
+\times 10^{-16}$, donc $k^\ast \approx \log_2(3{,}5 \times 10^{16}) \approx
+55$, ce que confirme le tableau de l'étape~2. Le script utilise $N = 6
+\times 26 = 156$ points et $k = 100$ itérations : $156 \times 102 \approx
+15\,900$ requêtes, plus les tirages, ce qui est cohérent avec les
+$16\,583$ requêtes mesurées. La borne (b) donne $N_{\min} = 26$. Avec $k = 55$, cela fait de
+l'ordre de $26 \times 57 \approx 1\,500$ requêtes, environ dix fois moins.
+Cette borne n'a pas encore été testée.
+
+% ----------------------------------------------------------------------
+\subsection{Synthèse : prédictions et mesures}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{p{4.6cm}p{4.2cm}p{4.2cm}}
+\toprule
+Quantité & Prédiction théorique & Mesure (sections~\ref{sec:pasapas}
+et~\ref{sec:resultats}) \\
+\midrule
+Rang du système & $26$ (théorème~\ref{thm:rang}) & $26/26$ pour les quatre
+activations \\
+Dimension du noyau & $d + 2 = 10$ & $10$ \\
+Générateurs du noyau & exactement dans le noyau & $0$ (translations),
+$5{,}8 \times 10^{-14}$ (échelle) \\
+Facteur $c$ (ReLU) & $1/a = -2{,}0357$ (prop.~\ref{prop:normalisation}) &
+$-2{,}035713$ \\
+Accord avant correction si $c < 0$ & exactement $0\,\%$
+(prop.~\ref{prop:signe}) & $0/5000$ (ReLU, GELU, SiLU) \\
+Accord après correction & $100\,\%$ (corollaire~\ref{cor:identif}) &
+$5000/5000$ sur deux distributions \\
+Itérations utiles de dichotomie & $k^\ast \approx 55$
+(prop.~\ref{prop:cout}) & plancher atteint à $k = 55$ \\
+Effet de l'activation & aucun sur les équations
+(prop.~\ref{prop:activation}) & même rang, même précision, même nombre de
+requêtes à $0{,}1\,\%$ près \\
+\bottomrule
+\end{tabular}
+\caption{Chaque prédiction de la section~\ref{sec:theorie} et la valeur
+mesurée correspondante.}
+\label{tab:synthese}
+\end{table}
+
 \section{Protocole}
 
 Réseau $24$-$20$-$16$-$8$-$4$ (profondeur 4, 4 classes en sortie), construit
@@ -167,9 +728,10 @@ seule requête supplémentaire.
 
 La couche de sortie compte $4 \times (8+1) = 36$ coefficients
 ($d_r = 8$ neurones cachés, $d_{r+1} = 4$ classes, $+1$ pour chaque biais).
-L'invariance par translation (H3) en rend $8+1=9$ inobservables (on peut
-décaler les 8 colonnes de $A$ et le biais sans rien changer à l'argmax), et
-l'échelle globale un de plus. Le rang maximal théorique du système est donc
+L'invariance par translation en rend $8+1=9$ inobservables (on peut ajouter
+une même valeur à toute une colonne de $A$, pour chacune des 8 colonnes, ou à
+tous les biais, sans rien changer à l'argmax), et l'échelle globale un de
+plus. Le théorème~\ref{thm:rang} donne donc le rang du système :
 
 \[
   \text{rang}_{\max} = \underbrace{36}_{\text{inconnues}} -
@@ -241,15 +803,19 @@ Le réseau cible a l'architecture $24$-$20$-$16$-$8$-$4$, exactitude
 $100\,\%$ sur les données d'entraînement. Sa vraie couche de sortie, que
 l'attaquant ne voit jamais, est
 
+{\small\setlength{\arraycolsep}{3pt}
 \[
 A^{(r+1)} = \begin{pmatrix}
  0{,}4161 & -0{,}3239 & -0{,}4117 & 0{,}5513 & 1{,}5229 & 0{,}3504 & 0{,}5789 & -0{,}2251 \\
 -0{,}0752 & -0{,}7446 & 0{,}5031 & -0{,}1918 & -0{,}0407 & 0{,}1600 & 0{,}3785 & 0{,}7619 \\
  1{,}2533 & -0{,}3054 & -0{,}5891 & 0{,}0522 & -0{,}3394 & 0{,}5158 & -0{,}5281 & 0{,}0588 \\
  0{,}0010 & 0{,}8618 & 0{,}5219 & 0{,}8480 & 0{,}0627 & -0{,}9511 & -0{,}2533 & 0{,}2501
-\end{pmatrix}, \quad
-b^{(r+1)} = \begin{pmatrix} 0{,}1928 \\ -0{,}2417 \\ -0{,}1632 \\ 0{,}2121 \end{pmatrix}.
+\end{pmatrix}
 \]
+\[
+b^{(r+1)} = \begin{pmatrix} 0{,}1928 & -0{,}2417 & -0{,}1632 & 0{,}2121 \end{pmatrix}^{\top}.
+\]
+}
 
 \subsection*{Étape 1 et 2 : l'oracle, et la recherche d'un point de transition}
 
@@ -385,8 +951,12 @@ section~\ref{sec:resultats} le confirme sur les trois autres activations.
 \subsection*{Étape 8 : l'ambiguïté de signe}
 
 En imposant $A_{1,1}=1$, l'attaque fixe implicitement un facteur d'échelle
-$c = 1 / A_{1,1,\text{vrai}}$. Ici, $A_{1,1,\text{vrai}} = -0{,}491228$,
-donc $c = -2{,}035713$, négatif. Comme le montre la
+$c = 1 / A_{1,1,\text{vrai}}$. Attention, $A_{1,1}$ désigne ici le premier
+coefficient de la classe~1 \emph{après} la translation qui met le bloc de la
+classe~0 à zéro (la cellule bleue de la figure~\ref{fig:kernel}), et non
+l'entrée brute de la matrice de l'étape~0 :
+$A_{1,1,\text{vrai}} = -0{,}0752 - 0{,}4161 \approx -0{,}4913$ (valeur
+exacte $-0{,}491228$), donc $c = -2{,}035713$, négatif. Comme le montre la
 figure~\ref{fig:invariances}, un facteur d'échelle négatif inverse l'ordre
 complet des scores : l'argmax du réseau reconstruit devient un argmin.
 
@@ -489,9 +1059,10 @@ tanh  & $26/26$ & $6{,}217 \times 10^{-15}$ & $0{,}548012$ (positif)  & $5000/50
 \end{tabular}
 \caption{Résultat principal. Le rang atteint et l'écart résiduel sont
 identiques, à la précision machine près, pour les quatre activations. Le
-signe de $c$ ne dépend pas de l'activation : c'est un hasard de tirage sur
-$A_{1,1,\text{vrai}}$, pas un effet systématique (3 négatifs, 1 positif sur
-4 essais).}
+signe de $c$ ne dépend pas de l'activation : c'est le signe de $a = A_{1,1} -
+A_{0,1}$ dans le réseau cible (proposition~\ref{prop:normalisation}), qui
+change d'un réseau entraîné à l'autre (3 négatifs, 1 positif sur 4
+réseaux).}
 \end{table}
 
 \begin{table}[h]
@@ -538,26 +1109,32 @@ de test, pour les quatre activations.
   \item Testé sur un seul réseau jouet par activation, une seule graine. Le
     réseau CIFAR-10 réel de l'article de départ n'a pas encore été rejoué
     avec cette méthode.
-  \item La correction de l'ambiguïté de signe global en sortie multi-classes
-    (étape 8) va au-delà de ce que traite l'article de départ, qui ne la
-    discute que pour la sortie binaire. C'est une observation empirique
-    mesurée ici sur 4 exécutions indépendantes, pas encore démontrée
-    formellement.
+  \item Les résultats théoriques supposent que toutes les paires de classes
+    se rencontrent dans la zone explorée (condition (A)). Le cas d'un graphe
+    d'adjacence incomplet n'est traité que dans le cas d'un arbre
+    (remarque~\ref{rmq:arbre}).
+  \item La borne de $26$ points (environ $1\,500$ requêtes) de la
+    proposition~\ref{prop:cout} n'a pas encore été testée.
 \end{itemize}
 
 \section{Reproduire ces résultats}
 
 Chacune des quatre activations a son propre journal d'exécution, déjà
-transmis avec le document du 18 octobre. La graine est fixée partout : les
-chiffres de ce document se reproduisent à l'identique à chaque nouvelle
-exécution.
+transmis avec le document du 18 octobre. La graine est fixée partout : le
+rang, le facteur $c$, les accords et le nombre de requêtes se reproduisent à
+l'identique. Les grandeurs de l'ordre de la précision machine (écart max,
+résidus, largeur finale de la dichotomie) peuvent varier légèrement d'un
+ordinateur à l'autre, par exemple $4{,}3 \times 10^{-14}$ ou
+$1{,}9 \times 10^{-14}$ pour l'écart max sur ReLU, sans changer la
+conclusion. Les temps d'exécution dépendent aussi de la machine.
 
 \section{Prochaines étapes sur ce résultat}
 
 \begin{enumerate}
-  \item Démontrer formellement la correction de signe en sortie
-    multi-classes (étape 8), au lieu de la mesurer seulement
-    empiriquement.
+  \item Étendre le théorème~\ref{thm:rang} à un graphe d'adjacence
+    quelconque, et mesurer le coût réel en partant de la borne de la
+    proposition~\ref{prop:cout} (55 itérations, peu de points bien
+    répartis).
   \item Rejouer l'attaque sur plusieurs graines, pour vérifier que les
     chiffres de la section~\ref{sec:resultats} ne sont pas un effet de
     tirage favorable.
